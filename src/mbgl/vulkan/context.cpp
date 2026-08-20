@@ -10,6 +10,7 @@
 #include <mbgl/vulkan/layer_group.hpp>
 #include <mbgl/vulkan/tile_layer_group.hpp>
 #include <mbgl/vulkan/renderable_resource.hpp>
+#include <mbgl/vulkan/debug_flags.hpp>
 #include <mbgl/vulkan/render_pass.hpp>
 #include <mbgl/vulkan/texture2d.hpp>
 #include <mbgl/vulkan/vertex_attribute.hpp>
@@ -398,6 +399,10 @@ void Context::submitFrame() {
             const vk::Result presentResult = presentQueue.presentKHR(presentInfo, dispatcher);
             if (presentResult == vk::Result::eSuboptimalKHR) {
                 requestSurfaceUpdate();
+            }
+            if (hasDebugFlag(DebugFlag::WaitIdleAfterPresent)) {
+                // diagnostic: serialise frames completely (see debug_flags.hpp)
+                presentQueue.waitIdle(dispatcher);
             }
         } catch (const vk::OutOfDateKHRError& e) {
             requestSurfaceUpdate(false);

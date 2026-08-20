@@ -101,7 +101,10 @@ protected:
     std::vector<vk::UniqueSemaphore> presentSemaphores;
     vk::Format colorFormat{vk::Format::eUndefined};
 
-    UniqueImageAllocation depthAllocation;
+    // One entry when the depth/stencil image is shared by all swapchain
+    // images (upstream behaviour), one per swapchain image with
+    // DebugFlag::DepthPerImage.
+    std::vector<UniqueImageAllocation> depthAllocations;
     vk::Format depthFormat{vk::Format::eUndefined};
 
     int32_t surfaceTransformPollingInterval{-1};

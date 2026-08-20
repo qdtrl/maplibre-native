@@ -1,5 +1,6 @@
 #include <mbgl/vulkan/renderable_resource.hpp>
 #include <mbgl/vulkan/context.hpp>
+#include <mbgl/vulkan/debug_flags.hpp>
 #include <mbgl/util/logging.hpp>
 #include <mbgl/util/constants.hpp>
 
@@ -25,7 +26,7 @@ SurfaceRenderableResource::~SurfaceRenderableResource() {
     swapchain.reset();
     surface.reset();
 
-    depthAllocation.reset();
+    depthAllocations.clear();
     colorAllocations.clear();
 
     readTexture.reset();
@@ -125,6 +126,11 @@ void SurfaceRenderableResource::initSwapchain(uint32_t w, uint32_t h) {
     }
 
     uint32_t swapchainImageCount = capabilities.minImageCount + 1;
+    if (hasDebugFlag(DebugFlag::ImageCountFromFrames)) {
+        // never let the driver hand back an image that a frame in flight may
+        // still be rendering into
+        swapchainImageCount = std::max(swapchainImageCount, backend.getMaxFrames() + 1);
+    }
     // check surface limits (0 is unlimited)
     if (capabilities.maxImageCount > 0) {
         swapchainImageCount = std::min(swapchainImageCount, capabilities.maxImageCount);
@@ -158,7 +164,9 @@ void SurfaceRenderableResource::initSwapchain(uint32_t w, uint32_t h) {
                                                                      : vk::SurfaceTransformFlagBitsKHR::eIdentity);
     swapchainCreateInfo.setClipped(VK_TRUE);
 
-    if (capabilities.supportedCompositeAlpha & vk::CompositeAlphaFlagBitsKHR::eInherit) {
+    const bool preferOpaque = hasDebugFlag(DebugFlag::OpaqueComposite) &&
+                              (capabilities.supportedCompositeAlpha & vk::CompositeAlphaFlagBitsKHR::eOpaque);
+    if (!preferOpaque && (capabilities.supportedCompositeAlpha & vk::CompositeAlphaFlagBitsKHR::eInherit)) {
         swapchainCreateInfo.setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eInherit);
     } else {
         swapchainCreateInfo.setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque);
@@ -169,6 +177,24 @@ void SurfaceRenderableResource::initSwapchain(uint32_t w, uint32_t h) {
 
     swapchain = device->createSwapchainKHRUnique(swapchainCreateInfo, nullptr, dispatcher);
     swapchainImages = device->getSwapchainImagesKHR(swapchain.get(), dispatcher);
+
+    if (hasDebugFlag(DebugFlag::LogSwapchain)) {
+        Log::Info(Event::Render,
+                  "Vulkan swapchain: requested=" + std::to_string(swapchainImageCount) +
+                      " got=" + std::to_string(swapchainImages.size()) +
+                      " (min=" + std::to_string(capabilities.minImageCount) +
+                      " max=" + std::to_string(capabilities.maxImageCount) +
+                      ") framesInFlight=" + std::to_string(backend.getMaxFrames()) +
+                      " presentMode=" + std::to_string(static_cast<int>(swapchainCreateInfo.presentMode)) +
+                      " compositeAlpha=" +
+                      std::to_string(static_cast<uint32_t>(swapchainCreateInfo.compositeAlpha)) +
+                      " preTransform=" + std::to_string(static_cast<uint32_t>(swapchainCreateInfo.preTransform)) +
+                      " format=" + std::to_string(static_cast<int>(swapchainCreateInfo.imageFormat)) +
+                      " extent=" + std::to_string(swapchainCreateInfo.imageExtent.width) + "x" +
+                      std::to_string(swapchainCreateInfo.imageExtent.height) +
+                      " sharing=" + std::to_string(static_cast<int>(swapchainCreateInfo.imageSharingMode)) +
+                      " debugFlags=" + std::to_string(debugFlags()));
+    }
 
     setColorFormat(swapchainCreateInfo.imageFormat);
     extent = swapchainCreateInfo.imageExtent;
@@ -191,6 +217,8 @@ void SurfaceRenderableResource::initSwapchain(uint32_t w, uint32_t h) {
 }
 
 void SurfaceRenderableResource::initDepthStencil() {
+    depthAllocations.clear();
+
     const auto& physicalDevice = backend.getPhysicalDevice();
     const auto& device = backend.getDevice();
     const auto& dispatcher = backend.getDispatcher();
@@ -240,25 +268,40 @@ void SurfaceRenderableResource::initDepthStencil() {
         allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     }
 
-    depthAllocation = std::make_unique<ImageAllocation>(backend.getAllocator());
-    if (!depthAllocation->create(allocCreateInfo, imageCreateInfo)) {
-        mbgl::Log::Error(mbgl::Event::Render, "Vulkan depth texture allocation failed");
-        return;
+    // Upstream shares a single transient depth/stencil image between every
+    // swapchain image (and therefore between frames in flight). With
+    // DebugFlag::DepthPerImage each swapchain image gets its own, so frame N+1
+    // can never touch the attachment frame N is still rendering into.
+    const size_t depthCount = hasDebugFlag(DebugFlag::DepthPerImage) ? std::max<size_t>(swapchainImages.size(), 1)
+                                                                       : 1;
+
+    depthAllocations.reserve(depthCount);
+
+    for (size_t i = 0; i < depthCount; ++i) {
+        auto depthAllocation = std::make_unique<ImageAllocation>(backend.getAllocator());
+        if (!depthAllocation->create(allocCreateInfo, imageCreateInfo)) {
+            mbgl::Log::Error(mbgl::Event::Render, "Vulkan depth texture allocation failed");
+            depthAllocations.clear();
+            return;
+        }
+
+        const auto imageViewCreateInfo =
+            vk::ImageViewCreateInfo()
+                .setImage(depthAllocation->image)
+                .setViewType(vk::ImageViewType::e2D)
+                .setFormat(depthFormat)
+                .setComponents(vk::ComponentMapping()) // defaults to vk::ComponentSwizzle::eIdentity
+                .setSubresourceRange(vk::ImageSubresourceRange(
+                    vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil, 0, 1, 0, 1));
+
+        depthAllocation->imageView = device->createImageViewUnique(imageViewCreateInfo, nullptr, dispatcher);
+
+        const std::string indexStr = depthCount > 1 ? "_" + std::to_string(i) : "";
+        backend.setDebugName(depthAllocation->image, "SwapchainDepthImage" + indexStr);
+        backend.setDebugName(depthAllocation->imageView.get(), "SwapchainDepthImageView" + indexStr);
+
+        depthAllocations.push_back(std::move(depthAllocation));
     }
-
-    const auto imageViewCreateInfo =
-        vk::ImageViewCreateInfo()
-            .setImage(depthAllocation->image)
-            .setViewType(vk::ImageViewType::e2D)
-            .setFormat(depthFormat)
-            .setComponents(vk::ComponentMapping()) // defaults to vk::ComponentSwizzle::eIdentity
-            .setSubresourceRange(vk::ImageSubresourceRange(
-                vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil, 0, 1, 0, 1));
-
-    depthAllocation->imageView = device->createImageViewUnique(imageViewCreateInfo, nullptr, dispatcher);
-
-    backend.setDebugName(depthAllocation->image, "SwapchainDepthImage");
-    backend.setDebugName(depthAllocation->imageView.get(), "SwapchainDepthImageView");
 }
 
 void SurfaceRenderableResource::initRenderPass() {
@@ -305,7 +348,7 @@ void SurfaceRenderableResource::initRenderPass() {
                              .setColorAttachments(colorAttachmentRef)
                              .setPDepthStencilAttachment(&depthAttachmentRef);
 
-    const std::array<vk::SubpassDependency, 2> dependencies = {
+    std::vector<vk::SubpassDependency> dependencies = {
         vk::SubpassDependency()
             .setSrcSubpass(VK_SUBPASS_EXTERNAL)
             .setDstSubpass(0)
@@ -326,6 +369,24 @@ void SurfaceRenderableResource::initRenderPass() {
             .setDstAccessMask(vk::AccessFlagBits::eDepthStencilAttachmentWrite)
             .setDependencyFlags(vk::DependencyFlagBits::eByRegion),
     };
+
+    if (hasDebugFlag(DebugFlag::PresentDependency)) {
+        // Make the colour/depth writes of this pass (and the implicit
+        // transition to the final layout) visible to whatever consumes the
+        // attachments afterwards: the presentation engine, the next frame's
+        // load/clear of a recycled image, or a surface readback.
+        dependencies.push_back(vk::SubpassDependency()
+                                   .setSrcSubpass(0)
+                                   .setDstSubpass(VK_SUBPASS_EXTERNAL)
+                                   .setSrcStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                                                    vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                                    vk::PipelineStageFlagBits::eLateFragmentTests)
+                                   .setDstStageMask(vk::PipelineStageFlagBits::eBottomOfPipe)
+                                   .setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite |
+                                                     vk::AccessFlagBits::eDepthStencilAttachmentWrite)
+                                   .setDstAccessMask(vk::AccessFlags())
+                                   .setDependencyFlags(vk::DependencyFlagBits::eByRegion));
+    }
 
     const auto renderPassCreateInfo =
         vk::RenderPassCreateInfo().setAttachments(attachments).setSubpasses(subpass).setDependencies(dependencies);
@@ -458,8 +519,15 @@ void SurfaceRenderableResource::init(uint32_t w, uint32_t h) {
                                      .setHeight(extent.height)
                                      .setLayers(1);
 
-    for (const auto& imageView : swapchainImageViews) {
-        const std::array<vk::ImageView, 2> imageViews = {imageView.get(), depthAllocation->imageView.get()};
+    if (depthAllocations.empty()) {
+        mbgl::Log::Error(mbgl::Event::Render, "Vulkan swapchain framebuffers skipped: no depth attachment");
+        return;
+    }
+
+    for (size_t i = 0; i < swapchainImageViews.size(); ++i) {
+        const auto& depthAllocation = depthAllocations[depthAllocations.size() > 1 ? i : 0];
+        const std::array<vk::ImageView, 2> imageViews = {swapchainImageViews[i].get(),
+                                                         depthAllocation->imageView.get()};
 
         framebufferCreateInfo.setAttachments(imageViews);
         swapchainFramebuffers.push_back(device->createFramebufferUnique(framebufferCreateInfo, nullptr, dispatcher));
