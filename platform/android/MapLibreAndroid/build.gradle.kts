@@ -198,7 +198,10 @@ android {
 
     buildFeatures {
         buildConfig = true
-        prefabPublishing = project.findProperty("maplibre.abis") != "none"
+        // D-ICE fork: -Pmaplibre.noPrefab=true drops the Prefab payload (~700 MB of
+        // unstripped .so) from the AAR; our consumer vendors the 5 headers instead.
+        prefabPublishing = project.findProperty("maplibre.abis") != "none" &&
+            project.findProperty("maplibre.noPrefab") != "true"
     }
 
     prefab {

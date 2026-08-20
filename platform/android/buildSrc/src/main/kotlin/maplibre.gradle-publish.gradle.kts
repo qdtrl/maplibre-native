@@ -29,7 +29,39 @@ androidLibrary.publishing {
 afterEvaluate {
     mavenPublishing {
         publishToMavenCentral(true)
-        signAllPublications()
+        // D-ICE fork: signing needs the release keys, which fork builds do not
+        // have. Only require it when a key is actually configured.
+        if (project.findProperty("signingInMemoryKey") != null || project.findProperty("signing.keyId") != null) {
+            signAllPublications()
+        }
+    }
+}
+
+// D-ICE fork: publish to a GitLab Maven Package Registry.
+//   ./gradlew :MapLibreAndroid:publishVulkanreleasePublicationToGitLabRepository \
+//       -Pmaplibre.abis="arm64-v8a armeabi-v7a" -Pmaplibre.noPrefab=true \
+//       -PgitlabMavenUrl=https://<host>/api/v4/projects/<id-or-path>/packages/maven \
+//       -PgitlabMavenTokenName=Deploy-Token|Private-Token|Job-Token \
+//       -PgitlabMavenToken=<token>
+// (each -P can also come from the environment: GITLAB_MAVEN_URL / GITLAB_MAVEN_TOKEN_NAME / GITLAB_MAVEN_TOKEN)
+fun gitlabSetting(property: String, env: String): String? =
+    (project.findProperty(property) as String?) ?: System.getenv(env)
+
+gitlabSetting("gitlabMavenUrl", "GITLAB_MAVEN_URL")?.let { gitlabUrl ->
+    publishing {
+        repositories {
+            maven {
+                name = "GitLab"
+                url = uri(gitlabUrl)
+                credentials(HttpHeaderCredentials::class) {
+                    name = gitlabSetting("gitlabMavenTokenName", "GITLAB_MAVEN_TOKEN_NAME") ?: "Deploy-Token"
+                    value = gitlabSetting("gitlabMavenToken", "GITLAB_MAVEN_TOKEN")
+                }
+                authentication {
+                    create<HttpHeaderAuthentication>("header")
+                }
+            }
+        }
     }
 }
 
