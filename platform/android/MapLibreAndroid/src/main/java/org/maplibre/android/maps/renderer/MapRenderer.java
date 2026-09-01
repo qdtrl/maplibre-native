@@ -1,6 +1,8 @@
 package org.maplibre.android.maps.renderer;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -51,6 +53,24 @@ public abstract class MapRenderer implements MapRendererScheduler {
   private long nativePtr = 0;
   private double expectedRenderTime = 0;
   private MapLibreMap.OnFpsChangedListener onFpsChangedListener;
+
+  /**
+   * Notified (once, on the main thread) when the render thread keeps failing on
+   * consecutive frames — typically an unrecoverable Vulkan VK_ERROR_DEVICE_LOST.
+   * The renderer cannot heal itself at that point: the only recovery is for the
+   * application to destroy and recreate the {@link org.maplibre.android.maps.MapView}.
+   */
+  public interface RenderThreadErrorListener {
+    void onRenderThreadError(String message);
+  }
+
+  private static final int RENDER_ERROR_NOTIFY_THRESHOLD = 3;
+  private static volatile RenderThreadErrorListener renderThreadErrorListener;
+  private int consecutiveRenderErrors = 0;
+
+  public static void setRenderThreadErrorListener(RenderThreadErrorListener listener) {
+    renderThreadErrorListener = listener;
+  }
 
   public static MapRenderer create(MapLibreMapOptions options, @NonNull Context context, Runnable initCallback) {
 
@@ -128,8 +148,21 @@ public abstract class MapRenderer implements MapRendererScheduler {
     long startTime = System.nanoTime();
     try {
       nativeRender();
+      consecutiveRenderErrors = 0;
     } catch (java.lang.Error error) {
-      Logger.e(TAG, error.getMessage());
+      consecutiveRenderErrors++;
+      // A wedged renderer (e.g. VK_ERROR_DEVICE_LOST) fails on every frame;
+      // log the first occurrences, then throttle instead of spamming logcat.
+      if (consecutiveRenderErrors <= 3 || consecutiveRenderErrors % 100 == 0) {
+        Logger.e(TAG, error.getMessage() + " (consecutive render errors: " + consecutiveRenderErrors + ")");
+      }
+      if (consecutiveRenderErrors == RENDER_ERROR_NOTIFY_THRESHOLD) {
+        final RenderThreadErrorListener listener = renderThreadErrorListener;
+        if (listener != null) {
+          final String message = error.getMessage();
+          new Handler(Looper.getMainLooper()).post(() -> listener.onRenderThreadError(message));
+        }
+      }
     }
     long renderTime = System.nanoTime() - startTime;
     if (renderTime < expectedRenderTime) {
