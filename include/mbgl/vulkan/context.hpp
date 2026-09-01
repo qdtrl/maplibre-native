@@ -200,6 +200,7 @@ private:
     uint8_t frameResourceIndex = 0;
     std::vector<FrameResources> frameResources;
     bool surfaceUpdateRequested{false};
+    bool frameImageAcquired{false};
     int32_t surfaceUpdateLatency{0};
     int32_t currentFrameCount{0};
 

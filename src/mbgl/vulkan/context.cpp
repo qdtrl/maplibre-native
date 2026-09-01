@@ -314,6 +314,8 @@ void Context::beginFrame() {
 
     frame.runDeletionQueue(*this);
 
+    frameImageAcquired = false;
+
     if (platformSurface) {
         MLN_TRACE_ZONE(acquireNextImageKHR);
         try {
@@ -326,10 +328,19 @@ void Context::beginFrame() {
 
             if (acquireImageResult.result == vk::Result::eSuccess) {
                 renderableResource.setAcquiredImageIndex(acquireImageResult.value);
+                frameImageAcquired = true;
             } else if (acquireImageResult.result == vk::Result::eSuboptimalKHR) {
                 renderableResource.setAcquiredImageIndex(acquireImageResult.value);
+                frameImageAcquired = true;
                 requestSurfaceUpdate();
             } else {
+                // Typically VK_TIMEOUT/VK_NOT_READY: the presentation engine has no
+                // image available (e.g. a TextureView whose consumer is stalled on a
+                // blocked UI thread). No image index is acquired and the acquire
+                // semaphore is left unsignaled, so this frame must not be submitted
+                // or presented (see submitFrame) — presenting the previous image
+                // index queues a buffer we do not own and drivers escalate that to
+                // VK_ERROR_DEVICE_LOST.
                 mbgl::Log::Error(
                     mbgl::Event::Render,
                     "acquireNextImageKHR result: " + std::to_string(static_cast<int>(acquireImageResult.result)));
@@ -340,9 +351,14 @@ void Context::beginFrame() {
             requestSurfaceUpdate(false);
             beginFrame();
             return;
+        } catch (const vk::SurfaceLostKHRError& e) {
+            // surface is gone (window destroyed); skip this frame and wait for the
+            // platform to deliver a new surface
+            mbgl::Log::Error(mbgl::Event::Render, "acquireNextImageKHR: surface lost");
         }
     } else {
         renderableResource.setAcquiredImageIndex(frameResourceIndex);
+        frameImageAcquired = true;
     }
 
     frame.commandBuffer->reset(vk::CommandBufferResetFlagBits::eReleaseResources, dispatcher);
@@ -368,6 +384,15 @@ void Context::submitFrame() {
     const auto& graphicsQueue = backend.getGraphicsQueue();
     auto& renderableResource = backend.getDefaultRenderable().getResource<SurfaceRenderableResource>();
     const auto& platformSurface = renderableResource.getPlatformSurface();
+
+    if (platformSurface && !frameImageAcquired) {
+        // beginFrame could not acquire a swapchain image: drop the recorded
+        // commands instead of submitting/presenting against a stale image index
+        // and an unsignaled acquire semaphore. The flight fence was not reset,
+        // so the next waitFrame returns immediately.
+        backend.endFrameCapture();
+        return;
+    }
 
     // submit frame commands
     const vk::PipelineStageFlags waitStageMask[] = {vk::PipelineStageFlagBits::eColorAttachmentOutput};
