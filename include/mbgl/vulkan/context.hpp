@@ -150,6 +150,10 @@ public:
 
     uint8_t getCurrentFrameResourceIndex() const { return frameResourceIndex; }
     vk::UniqueCommandBuffer& getCommandBuffer() { return frameResources[frameResourceIndex].commandBuffer; }
+    /// Fence signalled by the current frame's submit (D-ICE fork).
+    const vk::UniqueFence& getCurrentFrameFence() const { return frameResources[frameResourceIndex].flightFrameFence; }
+    /// Monotonic frame number, incremented once per beginFrame() (D-ICE fork).
+    uint64_t getFrameCounter() const { return frameCounter; }
     void enqueueDeletion(DeletionTask&& function);
     void submitOneTimeCommand(const std::function<void(const vk::UniqueCommandBuffer&)>& function);
     void submitOneTimeCommand(const vk::UniqueCommandBuffer& buffer);
@@ -201,6 +205,7 @@ private:
     std::vector<FrameResources> frameResources;
     bool surfaceUpdateRequested{false};
     bool frameImageAcquired{false};
+    uint64_t frameCounter{0};
     int32_t surfaceUpdateLatency{0};
     int32_t currentFrameCount{0};
 

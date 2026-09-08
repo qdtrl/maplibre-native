@@ -8,6 +8,8 @@
 #include <mbgl/vulkan/render_pass.hpp>
 #include <mbgl/vulkan/renderable_resource.hpp>
 
+#include <algorithm>
+
 namespace mbgl {
 namespace style {
 namespace vulkan {
@@ -17,7 +19,15 @@ CustomLayerRenderParameters::CustomLayerRenderParameters(const mbgl::PaintParame
       dispatcher(static_cast<mbgl::vulkan::RendererBackend&>(paintParameters.backend).getDispatcher()) {
     auto& backend = static_cast<mbgl::vulkan::RendererBackend&>(paintParameters.backend);
     device = backend.getDevice().get();
-    commandBuffer = backend.getContext<mbgl::vulkan::Context>().getCommandBuffer().get();
+    auto& context = backend.getContext<mbgl::vulkan::Context>();
+    commandBuffer = context.getCommandBuffer().get();
+
+    graphicsQueue = backend.getGraphicsQueue();
+    graphicsQueueFamilyIndex = static_cast<uint32_t>(std::max(0, backend.getGraphicsQueueIndex()));
+    frameResourceIndex = context.getCurrentFrameResourceIndex();
+    maxFramesInFlight = backend.getMaxFrames();
+    flightFrameFence = context.getCurrentFrameFence().get();
+    frameCounter = context.getFrameCounter();
 
     const auto& renderable = paintParameters.backend.getDefaultRenderable();
     const auto& resource = renderable.getResource<mbgl::vulkan::RenderableResource>();

@@ -312,6 +312,8 @@ void Context::beginFrame() {
         return;
     }
 
+    ++frameCounter;
+
     frame.runDeletionQueue(*this);
 
     frameImageAcquired = false;
