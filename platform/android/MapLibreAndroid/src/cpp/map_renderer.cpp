@@ -217,7 +217,9 @@ void MapRenderer::scheduleSnapshot(std::unique_ptr<SnapshotCallback> callback) {
 }
 
 void MapRenderer::render(JNIEnv&) {
-    assert(renderer);
+    // A frame can still be requested between resetRenderer() and the render
+    // thread exiting (MapView.onDestroy() resets first, stops the thread after).
+    if (!renderer || !backend) return;
 
     std::shared_ptr<UpdateParameters> params;
     {

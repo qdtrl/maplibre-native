@@ -196,14 +196,27 @@ void AndroidRendererFrontend::removeFeatureState(const std::string& sourceID,
     mapRenderer.actor().invoke(&Renderer::removeFeatureState, sourceID, sourceLayerID, featureID, stateKey);
 }
 
+namespace {
+constexpr std::chrono::milliseconds renderedFeaturesQueryTimeout{1000};
+} // namespace
+
 std::vector<Feature> AndroidRendererFrontend::queryRenderedFeatures(const ScreenBox& box,
                                                                     const RenderedQueryOptions& options) const {
     // Select the right overloaded method
     std::vector<Feature> (Renderer::*fn)(const ScreenBox&, const RenderedQueryOptions&)
         const = &Renderer::queryRenderedFeatures;
 
-    // Waits for the result from the orchestration thread and returns
-    return mapRenderer.actor().ask(fn, box, options).get();
+    // Bounded wait: the caller is the UI thread and the render thread can be
+    // parked for seconds (swapchain acquire / frame fence) precisely because
+    // the UI thread is not servicing the TextureView. An unbounded get() is a
+    // mutual wait that ends in an ANR; an empty result is a missed tap.
+    auto future = mapRenderer.actor().ask(fn, box, options);
+    if (future.wait_for(renderedFeaturesQueryTimeout) != std::future_status::ready) {
+        Log::Warning(Event::Android, "queryRenderedFeatures timed out waiting for the render thread");
+        return {};
+    }
+
+    return future.get();
 }
 
 std::vector<Feature> AndroidRendererFrontend::queryRenderedFeatures(const ScreenCoordinate& point,
@@ -212,8 +225,17 @@ std::vector<Feature> AndroidRendererFrontend::queryRenderedFeatures(const Screen
     std::vector<Feature> (Renderer::*fn)(const ScreenCoordinate&, const RenderedQueryOptions&)
         const = &Renderer::queryRenderedFeatures;
 
-    // Waits for the result from the orchestration thread and returns
-    return mapRenderer.actor().ask(fn, point, options).get();
+    // Bounded wait: the caller is the UI thread and the render thread can be
+    // parked for seconds (swapchain acquire / frame fence) precisely because
+    // the UI thread is not servicing the TextureView. An unbounded get() is a
+    // mutual wait that ends in an ANR; an empty result is a missed tap.
+    auto future = mapRenderer.actor().ask(fn, point, options);
+    if (future.wait_for(renderedFeaturesQueryTimeout) != std::future_status::ready) {
+        Log::Warning(Event::Android, "queryRenderedFeatures timed out waiting for the render thread");
+        return {};
+    }
+
+    return future.get();
 }
 
 AnnotationIDs AndroidRendererFrontend::queryPointAnnotations(const ScreenBox& box,
