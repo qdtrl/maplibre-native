@@ -70,6 +70,16 @@ struct CustomLayerRenderParameters : mbgl::style::CustomLayerRenderParameters {
     /// (or when several hosts share state) within one frame.
     uint64_t frameCounter = 0;
 
+    // --- D-ICE fork addition (13.5.0-dice.4), appended after the dice.3 fields.
+
+    /// Extent of the framebuffer being rendered into, in physical pixels and
+    /// in swapchain orientation (width/height swapped under a 90/270 degree
+    /// pre-rotation). This is the render area: a custom layer's viewport and
+    /// scissor must stay inside it. `width`/`height` above are logical pixels
+    /// from the map's transform state, which can disagree with the swapchain
+    /// for a few frames across a resize.
+    vk::Extent2D framebufferExtent{};
+
     explicit CustomLayerRenderParameters(const PaintParameters&);
 };
 

@@ -33,6 +33,7 @@ CustomLayerRenderParameters::CustomLayerRenderParameters(const mbgl::PaintParame
     const auto& resource = renderable.getResource<mbgl::vulkan::RenderableResource>();
     renderPass = resource.getRenderPass().get();
     screenPreRotationRadiansClockwise = resource.getRotation();
+    framebufferExtent = resource.getExtent();
 }
 
 } // namespace vulkan
