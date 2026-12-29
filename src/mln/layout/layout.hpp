@@ -6,6 +6,7 @@
 #include <mln/tile/geometry_tile_data.hpp>
 #include <mln/util/containers.hpp>
 
+#include <atomic>
 #include <memory>
 #include <set>
 #include <string>
@@ -47,6 +48,9 @@ public:
     GlyphDependencies& glyphDependencies;
     ImageDependencies& imageDependencies;
     const std::set<std::string>& availableImages;
+    /// D-ICE fork — set by the owning tile when it is cancelled/destroyed: long per-feature
+    /// loops (symbol shaping, bucket building) bail out instead of running to completion.
+    const std::atomic<bool>* obsolete = nullptr;
 };
 
 } // namespace mln

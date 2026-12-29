@@ -139,6 +139,7 @@ SymbolLayout::SymbolLayout(const BucketParameters& parameters,
       retainFeaturesById(parameters.retainFeaturesById) {
     const SymbolLayer::Impl& leader = toSymbolLayerProperties(layers.at(0)).layerImpl();
 
+    obsolete = layoutParameters.obsolete;
     textSize = leader.layout.get<TextSize>();
     iconSize = leader.layout.get<IconSize>();
     textRadialOffset = leader.layout.get<TextRadialOffset>();
@@ -613,6 +614,9 @@ void SymbolLayout::prepareSymbols(const GlyphMap& glyphMap,
     const bool textAlongLine = layout->get<TextRotationAlignment>() == AlignmentType::Map && !isPointPlacement;
 
     for (auto it = features.begin(); it != features.end(); ++it) {
+        // D-ICE fork: the tile was cancelled/destroyed. Its worker actor cannot be torn down
+        // until this message returns, and the UI thread may be waiting on that teardown (ANR).
+        if (isObsolete()) return;
         auto& feature = *it;
         if (feature.geometry.empty()) continue;
 
@@ -1059,6 +1063,7 @@ void SymbolLayout::createBucket(const ImagePositions&,
     bucket->setRetainFeaturesById(retainFeaturesById);
 
     for (SymbolInstance& symbolInstance : bucket->symbolInstances) {
+        if (isObsolete()) return; // D-ICE fork, see prepareSymbols()
         if (!symbolInstance.check(SYM_GUARD_LOC)) {
             continue;
         }
