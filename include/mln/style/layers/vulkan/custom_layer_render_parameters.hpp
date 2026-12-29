@@ -40,6 +40,44 @@ struct CustomLayerRenderParameters : mln::style::CustomLayerRenderParameters {
     /// @attention dFdx, dFdy in shaders also need adjustments if used.
     float screenPreRotationRadiansClockwise = 0.0f;
 
+    // --- D-ICE fork additions. Appended after the upstream fields so the
+    // upstream layout is unchanged; a custom layer host that submits its own
+    // command buffers or keeps resources alive across frames needs these to
+    // synchronise with MapLibre's frame lifecycle.
+
+    /// MapLibre's graphics queue and its family. Every frame command buffer is
+    /// submitted here; custom submissions on the same queue are ordered
+    /// against it by Vulkan submission order.
+    vk::Queue graphicsQueue;
+    uint32_t graphicsQueueFamilyIndex = 0;
+
+    /// Index of the frame-in-flight slot being recorded (0..maxFramesInFlight-1)
+    /// and the number of slots. MapLibre waits `flightFrameFence` of this slot
+    /// before recording into it, i.e. frame `frameCounter - maxFramesInFlight`
+    /// has fully executed when a custom layer is called.
+    uint32_t frameResourceIndex = 0;
+    uint32_t maxFramesInFlight = 1;
+
+    /// Fence signalled by this frame's queue submission. Per the Vulkan
+    /// submission-order guarantee it is signalled only after every batch
+    /// submitted to `graphicsQueue` before it (including custom pre-passes
+    /// recorded during this frame) has completed. Not reset until MapLibre
+    /// reuses the slot.
+    vk::Fence flightFrameFence;
+
+    /// Monotonic frame number, incremented once per Context::beginFrame().
+    /// Lets a host detect frame boundaries when it is rendered several times
+    /// (or when several hosts share state) within one frame.
+    uint64_t frameCounter = 0;
+
+    /// Extent of the framebuffer being rendered into, in physical pixels and
+    /// in swapchain orientation (width/height swapped under a 90/270 degree
+    /// pre-rotation). This is the render area: a custom layer's viewport and
+    /// scissor must stay inside it. `width`/`height` above are logical pixels
+    /// from the map's transform state, which can disagree with the swapchain
+    /// for a few frames across a resize.
+    vk::Extent2D framebufferExtent{};
+
     explicit CustomLayerRenderParameters(const PaintParameters&);
 };
 

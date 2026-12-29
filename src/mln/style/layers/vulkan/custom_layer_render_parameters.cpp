@@ -8,6 +8,8 @@
 #include <mln/vulkan/render_pass.hpp>
 #include <mln/vulkan/renderable_resource.hpp>
 
+#include <algorithm>
+
 namespace mln {
 namespace style {
 namespace vulkan {
@@ -17,12 +19,22 @@ CustomLayerRenderParameters::CustomLayerRenderParameters(const mln::PaintParamet
       dispatcher(static_cast<mln::vulkan::RendererBackend&>(paintParameters.backend).getDispatcher()) {
     auto& backend = static_cast<mln::vulkan::RendererBackend&>(paintParameters.backend);
     device = backend.getDevice().get();
-    commandBuffer = backend.getContext<mln::vulkan::Context>().getCommandBuffer().get();
+    auto& context = backend.getContext<mln::vulkan::Context>();
+    commandBuffer = context.getCommandBuffer().get();
+
+    // D-ICE fork: frame lifecycle handles for hosts that submit their own work
+    graphicsQueue = backend.getGraphicsQueue();
+    graphicsQueueFamilyIndex = static_cast<uint32_t>(std::max(0, backend.getGraphicsQueueIndex()));
+    frameResourceIndex = context.getCurrentFrameResourceIndex();
+    maxFramesInFlight = backend.getMaxFrames();
+    flightFrameFence = context.getCurrentFrameFence().get();
+    frameCounter = context.getFrameCounter();
 
     const auto& renderable = paintParameters.backend.getDefaultRenderable();
     const auto& resource = renderable.getResource<mln::vulkan::RenderableResource>();
     renderPass = resource.getRenderPass().get();
     screenPreRotationRadiansClockwise = resource.getRotation();
+    framebufferExtent = resource.getExtent();
 }
 
 } // namespace vulkan
