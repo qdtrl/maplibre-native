@@ -13,6 +13,10 @@
 #include "android_renderer_backend.hpp"
 #include "map_renderer_runnable.hpp"
 
+#if MLN_RENDER_BACKEND_VULKAN
+#include <mln/vulkan/renderable_resource.hpp>
+#endif
+
 #if MLN_RENDER_BACKEND_OPENGL
 #include <sys/system_properties.h>
 
@@ -248,7 +252,10 @@ void MapRenderer::scheduleSnapshot(std::unique_ptr<SnapshotCallback> callback) {
 }
 
 void MapRenderer::render(JNIEnv&) {
-    assert(renderer);
+    // D-ICE fork: a frame can still be requested between resetRenderer() and the
+    // render thread exiting (MapView.onDestroy() resets first, stops the thread
+    // after); the upstream assert is compiled out in release → SIGSEGV.
+    if (!renderer || !backend) return;
 
     std::shared_ptr<UpdateParameters> params;
     {
@@ -273,7 +280,22 @@ void MapRenderer::render(JNIEnv&) {
         framebufferSizeChanged = false;
     }
 
+#if MLN_RENDER_BACKEND_VULKAN
+    try {
+        renderer->render(params);
+    } catch (const vulkan::SurfaceNotReady&) {
+        // D-ICE fork: no swapchain image (typically a TextureView whose consumer
+        // is stalled on a blocked UI thread). The frame was aborted before any
+        // command was recorded; retry instead of surfacing a Java Error, which
+        // would count towards the "render thread wedged" remount and leave an
+        // idle map stale.
+        Log::Warning(Event::Render, "Vulkan surface image not available, retrying frame");
+        requestRender();
+        return;
+    }
+#else
     renderer->render(params);
+#endif
 
     // Deliver the snapshot if requested
     if (snapshotCallback) {

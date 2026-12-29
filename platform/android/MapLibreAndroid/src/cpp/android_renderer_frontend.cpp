@@ -1,5 +1,8 @@
 #include "android_renderer_frontend.hpp"
 
+#include <chrono>
+#include <future>
+
 #include <mln/tile/tile_operation.hpp>
 #include <mln/actor/scheduler.hpp>
 #include <mln/renderer/renderer.hpp>
@@ -29,6 +32,23 @@ T getOrDefault(std::future<T> future, const char* function) {
                    std::string("AndroidRendererFrontend::") + function + " failed: " + exception.what());
         return {};
     }
+}
+
+// D-ICE fork — bounded wait for queryRenderedFeatures: the caller is the UI
+// thread and the render thread can be parked for seconds (swapchain acquire /
+// frame fence) precisely because the UI thread is not servicing the
+// TextureView. An unbounded get() is a mutual wait that ends in an ANR; an
+// empty result is a missed tap.
+constexpr std::chrono::milliseconds renderedFeaturesQueryTimeout{1000};
+
+template <typename T>
+T getOrDefaultBounded(std::future<T> future, const char* function) {
+    if (future.wait_for(renderedFeaturesQueryTimeout) != std::future_status::ready) {
+        Log::Warning(Event::Android,
+                     std::string("AndroidRendererFrontend::") + function + " timed out waiting for the render thread");
+        return {};
+    }
+    return getOrDefault(std::move(future), function);
 }
 
 } // namespace
@@ -241,7 +261,7 @@ std::vector<Feature> AndroidRendererFrontend::queryRenderedFeatures(const Screen
             const = &Renderer::queryRenderedFeatures;
 
         // Waits for the result from the orchestration thread and returns
-        return getOrDefault(actor->ask(fn, box, options), __func__);
+        return getOrDefaultBounded(actor->ask(fn, box, options), __func__);
     }
 
     return {};
@@ -255,7 +275,7 @@ std::vector<Feature> AndroidRendererFrontend::queryRenderedFeatures(const Screen
             const = &Renderer::queryRenderedFeatures;
 
         // Waits for the result from the orchestration thread and returns
-        return getOrDefault(actor->ask(fn, point, options), __func__);
+        return getOrDefaultBounded(actor->ask(fn, point, options), __func__);
     }
 
     return {};
