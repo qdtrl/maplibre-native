@@ -483,7 +483,8 @@ void GeometryTileWorker::parse() {
                                                                                 .fontFaces = fontFaces,
                                                                                 .glyphDependencies = glyphDependencies,
                                                                                 .imageDependencies = imageDependencies,
-                                                                                .availableImages = availableImages},
+                                                                                .availableImages = availableImages,
+                                                                                .obsolete = &obsolete},
                                                                                std::move(geometryLayer),
                                                                                group);
             if (layout->hasDependencies()) {

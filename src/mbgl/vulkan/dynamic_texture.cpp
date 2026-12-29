@@ -120,6 +120,10 @@ void DynamicTexture::uploadImage(const uint8_t* pixelData, gfx::TextureHandle& t
     std::scoped_lock lock(mutex);
     const auto& rect = texHandle.getRectangle();
 
+    // Before queuing the staging buffer: if this throws (allocation failure) nothing is
+    // left behind for uploadDeferredImages() to copy into a missing image.
+    texture->create();
+
     const auto& backend = context.getBackend();
     const auto& allocator = backend.getAllocator();
 
@@ -145,8 +149,6 @@ void DynamicTexture::uploadImage(const uint8_t* pixelData, gfx::TextureHandle& t
 
     textureBuffersToUpload.emplace(texHandle, std::move(bufferAllocation));
 
-    texture->create();
-
     gfx::DynamicTexture::uploadImage(pixelData, texHandle);
 }
 
@@ -158,6 +160,9 @@ void DynamicTexture::uploadDeferredImages(gfx::UploadPass& uploadPass) {
     }
 
     const auto& textureVK = static_cast<Texture2D*>(texture.get());
+    if (!textureVK->hasVulkanImage()) {
+        return; // atlas image allocation failed; retried by the next uploadImage()
+    }
     const auto& commandBuffer = static_cast<UploadPass&>(uploadPass).getCommandEncoder().getCommandBuffer();
 
     textureVK->transitionToTransferWriteLayout(commandBuffer);

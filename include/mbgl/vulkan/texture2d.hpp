@@ -82,6 +82,7 @@ public:
     vk::Format getVulkanFormat() const { return vulkanFormat(pixelFormat, channelType); }
 
     const vk::ImageLayout& getVulkanImageLayout() const { return imageLayout; }
+    bool hasVulkanImage() const noexcept { return imageAllocation && imageAllocation->image; }
     const vk::UniqueImageView& getVulkanImageView() const { return imageAllocation->imageView; }
     const vk::Image& getVulkanImage() const { return imageAllocation->image; }
     const vk::Sampler& getVulkanSampler();

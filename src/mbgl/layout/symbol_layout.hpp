@@ -83,6 +83,8 @@ private:
                     SymbolContent iconType);
 
     bool anchorIsTooClose(const std::u16string& text, float repeatDistance, const Anchor&);
+    bool isObsolete() const { return obsolete && obsolete->load(std::memory_order_relaxed); }
+    const std::atomic<bool>* obsolete = nullptr;
     std::map<std::u16string, std::vector<Anchor>> compareText;
 
     void addToDebugBuffers(SymbolBucket&);

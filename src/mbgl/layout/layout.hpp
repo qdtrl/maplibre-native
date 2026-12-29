@@ -5,6 +5,7 @@
 #include <mbgl/tile/geometry_tile_data.hpp>
 #include <mbgl/text/glyph_manager.hpp>
 #include <mbgl/util/containers.hpp>
+#include <atomic>
 #include <memory>
 
 namespace mbgl {
@@ -45,6 +46,9 @@ public:
     GlyphDependencies& glyphDependencies;
     ImageDependencies& imageDependencies;
     std::set<std::string>& availableImages;
+    /// Set by the owning tile when it is cancelled/destroyed: long per-feature loops
+    /// (symbol shaping, bucket building) bail out instead of running to completion.
+    const std::atomic<bool>* obsolete = nullptr;
 };
 
 } // namespace mbgl
