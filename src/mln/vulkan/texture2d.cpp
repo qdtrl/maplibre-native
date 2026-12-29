@@ -347,6 +347,10 @@ void Texture2D::createTexture() {
 
     imageAllocation = std::make_shared<ImageAllocation>(backend.getAllocator());
     if (!imageAllocation->create(allocCreateInfo, imageCreateInfo)) {
+        // D-ICE fork — keep the texture "not created": a non-null allocation with a null VkImage
+        // would let uploadSubRegion() / DynamicTexture::uploadDeferredImages() record a copy
+        // into VK_NULL_HANDLE (driver SIGSEGV in vkCmdCopyBufferToImage).
+        imageAllocation.reset();
         mln::Log::Error(mln::Event::Render, "Vulkan texture allocation failed");
         throw std::bad_alloc();
     }
